@@ -1,0 +1,15 @@
+test_changed_source_blocks_entire_reclamation (test_vault.VaultTests.test_changed_source_blocks_entire_reclamation) ... ok
+test_confirm_exact_plan_and_require_separate_filesystem_by_default (test_vault.VaultTests.test_confirm_exact_plan_and_require_separate_filesystem_by_default) ... ok
+test_corrupt_vault_object_blocks_reclamation (test_vault.VaultTests.test_corrupt_vault_object_blocks_reclamation) ... ok
+test_explicit_reclaim_restores_exact_data_and_leaves_exclusions (test_vault.VaultTests.test_explicit_reclaim_restores_exact_data_and_leaves_exclusions) ... ok
+test_hash_named_source_mismatch_not_adopted (test_vault.VaultTests.test_hash_named_source_mismatch_not_adopted) ... ok
+test_import_deduplicates_and_preserves_every_original (test_vault.VaultTests.test_import_deduplicates_and_preserves_every_original) ... ok
+test_index_only_does_not_adopt_or_remove (test_vault.VaultTests.test_index_only_does_not_adopt_or_remove) ... ok
+test_reject_live_unretired_root (test_vault.VaultTests.test_reject_live_unretired_root) ... ok
+test_symlink_is_not_followed (test_vault.VaultTests.test_symlink_is_not_followed) ... ok
+test_vault_directly_seeds_phoenix (test_vault.VaultTests.test_vault_directly_seeds_phoenix) ... ok
+
+----------------------------------------------------------------------
+Ran 10 tests in 3.398s
+
+OK

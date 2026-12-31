@@ -1,0 +1,37 @@
+{
+  "scope": "synthetic warm-cache bounded block reads; ten trials each; not ZFS or power-loss evidence",
+  "results": [
+    {
+      "corpus": "repeated",
+      "codec": "raw",
+      "logical_bytes": 4194304,
+      "stored_file_bytes": 4194304,
+      "median_ms": 5.901,
+      "peak_traced_bytes": 4200103
+    },
+    {
+      "corpus": "repeated",
+      "codec": "zlib",
+      "logical_bytes": 4194304,
+      "stored_file_bytes": 6131,
+      "median_ms": 8.421,
+      "peak_traced_bytes": 8436486
+    },
+    {
+      "corpus": "pseudorandom",
+      "codec": "raw",
+      "logical_bytes": 4194304,
+      "stored_file_bytes": 4194304,
+      "median_ms": 6.082,
+      "peak_traced_bytes": 4200167
+    },
+    {
+      "corpus": "pseudorandom",
+      "codec": "zlib",
+      "logical_bytes": 4194304,
+      "stored_file_bytes": 4195590,
+      "median_ms": 9.681,
+      "peak_traced_bytes": 12625825
+    }
+  ]
+}
