@@ -1,0 +1,126 @@
+{
+  "schema": "phoenix.module-awareness-report/v1",
+  "state": "discovery-only",
+  "execution_authorized": false,
+  "source": {
+    "repository": "Geeboh/The-Adaptive-Disaster-Appliance",
+    "path": "profiles/deployments/tasmania-phoenix.json",
+    "git_blob": "f547f0afe2fdb5247ddd8aec782f50723f487ab8",
+    "retrieved_on": "2026-12-31"
+  },
+  "region": {
+    "id": "tasmania-operational",
+    "bbox_wsen": [
+      143.5,
+      -44.0,
+      149.0,
+      -39.0
+    ],
+    "geographic_complete": false,
+    "publication": false
+  },
+  "modules": [
+    {
+      "id": "osm",
+      "feature": "OSM",
+      "dependencies": [],
+      "declared_artifacts": 4,
+      "unknown_sizes": 4,
+      "missing": [
+        "exact per-object closure and byte sizes",
+        "raw acquisition and reproducible scoped OSM recipe",
+        "license and authority review",
+        "geographic and boundary-consumer qualification"
+      ],
+      "limitations": [
+        "geographic_complete=false",
+        "boundary_consumers_enabled=false",
+        "publication=false"
+      ]
+    },
+    {
+      "id": "eox",
+      "feature": "EOX",
+      "dependencies": [],
+      "declared_artifacts": 1,
+      "unknown_sizes": 0,
+      "missing": [
+        "verified cache object",
+        "approved source terms and acquisition descriptor",
+        "qualified WMTS reconstruction adapter and deterministic closure"
+      ],
+      "limitations": [
+        "declared bounds [143.5,-44,149,-39]",
+        "declared zooms 0\u201314",
+        "legacy cache identity is not proof of availability"
+      ]
+    },
+    {
+      "id": "routing",
+      "feature": "Routing",
+      "dependencies": [
+        "osm"
+      ],
+      "declared_artifacts": 2,
+      "unknown_sizes": 2,
+      "missing": [
+        "graph object closure and sizes",
+        "pinned native software and source-to-graph recipe",
+        "scope, licensing and offline routing qualification"
+      ],
+      "limitations": [
+        "declared modes: walk, bike, drive",
+        "no complete geography claim"
+      ]
+    },
+    {
+      "id": "fallingfruit",
+      "feature": "FallingFruit",
+      "dependencies": [],
+      "declared_artifacts": 1,
+      "unknown_sizes": 1,
+      "missing": [
+        "raw and derived object closure and sizes",
+        "qualified regional transformation",
+        "source terms, privacy/withholding and publication review"
+      ],
+      "limitations": [
+        "legacy profile declares 889 published rows and 5 withheld; not independently verified"
+      ]
+    },
+    {
+      "id": "hillshade",
+      "feature": "Hillshade",
+      "dependencies": [],
+      "declared_artifacts": 2,
+      "unknown_sizes": 2,
+      "missing": [
+        "verified retained statewide DEM and exact acquisition manifest",
+        "prepared display and on-demand numerical dependencies",
+        "native ABI and data qualification",
+        "resource ceiling and disk-scale measurement"
+      ],
+      "limitations": [
+        "pilot identities do not establish statewide terrain completeness"
+      ]
+    },
+    {
+      "id": "search",
+      "feature": "Search",
+      "dependencies": [
+        "osm",
+        "fallingfruit"
+      ],
+      "declared_artifacts": 1,
+      "unknown_sizes": 1,
+      "missing": [
+        "exact index and provider closure",
+        "qualified source-to-index recipe",
+        "license/visibility and offline search qualification"
+      ],
+      "limitations": [
+        "legacy profile declares 50206 rows; not independently verified"
+      ]
+    }
+  ]
+}

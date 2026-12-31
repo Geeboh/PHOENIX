@@ -1,0 +1,8 @@
+Actual network-namespace reconstruction; no external interface or route:
+net:[4026532483]
+Inter-|   Receive                                                |  Transmit
+ face |bytes    packets errs drop fifo frame compressed multicast|bytes    packets errs drop fifo colls carrier compressed
+    lo:       0       0    0    0    0     0          0         0        0       0    0    0    0     0       0          0
+{"state": "resource-closure-complete", "handoff": "<disposable-root>/store/handoffs/5e3b2b3e620cc458097867eddb34ae20953016807a033f02801131d84ed7c774", "installed": false, "uat_ready": false}
+{"state": "bootstrap-closure-installed", "instance_id": "2e4c0c6457c1f5fad496774dc5681910", "plan_sha256": "5e3b2b3e620cc458097867eddb34ae20953016807a033f02801131d84ed7c774", "uat_ready": false}
+{"state": "bootstrap-closure-verified", "instance_id": "2e4c0c6457c1f5fad496774dc5681910", "plan_sha256": "5e3b2b3e620cc458097867eddb34ae20953016807a033f02801131d84ed7c774"}

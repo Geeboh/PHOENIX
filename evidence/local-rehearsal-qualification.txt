@@ -1,0 +1,13 @@
+PHOENIX isolated local rehearsal and module discovery increment
+Hosted Linux fixture qualification: 79/79 tests passing (8 added since 71-test baseline).
+Architecture gate: 11 runtime source files, 0 findings.
+Shell audit syntax passed; independent reproducible builds match.
+Ten-gate operator rehearsal exercised on hosted Linux with isolated synthetic test keys, exact v1/v2 resources, local process starts/restarts, independent target identity, absent source refusal, source restoration and negative signature/opt-in controls.
+Metadata-only and bounded discovery tests cover exact content proof, known-size candidates, unknown size hints, corrupt content, incomplete journal, no payload import, exact CLI report and unchanged inventory.
+Synthetic hosted metadata benchmark: 266,054 rows; journal 81,637,950 bytes; scan 2.765 s (96,220 rows/s); process peak RSS 22,820 KiB; zero payload verification bytes reserved. Artificial metadata only, no actual host performance or data possession is inferred.
+Boot comparison source checksums unchanged. Receiver and Vault package hashes unchanged.
+Not real Proxmox/ZFS crash recovery, actual data or LAN qualification, independent code review or host GitGuard execution.
+Build hashes:
+0022d386604e6ef0e1f14ee8d2b64c829d34d0c6128f272583641fffbcad7598 phoenix.pyz
+9d47fdc9d96d67d81626fc6ba8dd805ef4ea1f15287d920a3d69335985da5aac tada-core.pyz
+f2f2f286bbd9f6ee213ad8ee136d25819def8d92c52a769b15e307a99f882550 phoenix-vault.pyz

@@ -1,0 +1,13 @@
+__pycache__/
+*.pyc
+/dist/
+/qualification-work/
+*.key
+*.pass
+
+/.dev/
+/.runtime/
+*.token
+*.pem
+*.sqlite
+*.sqlite3
