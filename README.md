@@ -58,3 +58,7 @@ The initial inventory now reports per-root logical byte totals, same-device plac
 ## In-place resource reuse and boot cleanup
 
 See [in-place references and offline boot release comparison](docs/INPLACE-REFERENCES.md). Prefer non-copying reference inventories for data already on the Vault filesystem. Signed v2 handoffs distinguish external references from materialized objects; original v1 portable handoffs remain supported. Hidden release trees require exact comparison, held data snapshot protection and exclusive offline reclamation.
+
+## Isolated operator rehearsal and resource discovery
+
+See [local rehearsal and inventory matching](docs/LOCAL-REHEARSAL.md) for a one-command synthetic reconstruction/handoff exercise on an approved data volume and read-only discovery of known module pins in a completed Vault reference run. These do not deploy TADA or authorize production admission.
