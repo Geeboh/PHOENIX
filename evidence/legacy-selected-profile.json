@@ -1,0 +1,125 @@
+{
+  "schema_version": "0.1",
+  "status": "executable",
+  "id": "tasmania-phoenix",
+  "name": "Tasmania six-feature RC1",
+  "geography": "profiles/geography/tasmania.json",
+  "features": [
+    "OSM",
+    "EOX",
+    "Routing",
+    "FallingFruit",
+    "Hillshade",
+    "Search"
+  ],
+  "packages": [
+    "map-server",
+    "osm-tiles-candidate",
+    "satellite-tiles",
+    "valhalla",
+    "route-planner",
+    "fallingfruit",
+    "island-pilots",
+    "prepared-imagery",
+    "prepared-basemap",
+    "search-universal",
+    "prepared-terrain"
+  ],
+  "runtime_instances": [
+    "fallingfruit",
+    "satellite-tiles",
+    "osm-tiles-scoped-candidate",
+    "map-server",
+    "search-universal"
+  ],
+  "prepared_bindings": [
+    "island-pilots",
+    "route-planner",
+    "valhalla"
+  ],
+  "resources": {
+    "osm": {
+      "profile": "profiles/osm-scoped-candidate.json",
+      "identity": "c8f25bcfba4b1993a3742c98ac99b0c85d21d6e84e4a8fea4b781b9dfac61210",
+      "source_profile": {
+        "path": "profiles/osm-scoped-source-profile.json",
+        "sha256": "6af9774b99915fd66a5731479176841348125558e73d929d1e74b1920c34f24f"
+      },
+      "readiness": {
+        "path": "profiles/osm-consumer-readiness.json",
+        "sha256": "0ee71b50e51c831a148e7a68971ce5b51d3c0d34293f701c33a2a6b0b1f4a12e"
+      },
+      "approval": {
+        "path": "profiles/osm-profile-admission.json",
+        "sha256": "42759be1972ac9f53c4f3a66b81745f6fd45d8eca45f40c7045e6e26f489127e"
+      },
+      "geographic_complete": false,
+      "boundary_consumers_enabled": false,
+      "publication": false
+    },
+    "eox": {
+      "profile": "profiles/eox-resource.json",
+      "source_id": "eox-2016-wmts-v2",
+      "cache_sha256": "5d3b888f33a151891da56a5002ee8e3d274b321f8286380a2cd992983d431868"
+    },
+    "routing": {
+      "manifest": "content/routing/manifest.json",
+      "sha256": "d88559123ecf5a37e7b1ea1daed5650dca5108293d2933797560bd092c89dbe3",
+      "native_manifest_sha256": "985145cc2eb73e05cf90d32e2c2cb20f7711ed7466ade2c20c9666af12198fa5",
+      "modes": [
+        "walk",
+        "bike",
+        "drive"
+      ]
+    },
+    "fallingfruit": {
+      "profile": "profiles/fallingfruit-resource.json",
+      "bundle_sha256": "f0741b5f231917bc594740229447c229cdf92d1b30182e5c9b90e79b11789673",
+      "published_location_rows": 889,
+      "hidden_withheld_count": 5
+    },
+    "hillshade": {
+      "catalogue": "content/pilots.json",
+      "pilots": {
+        "currie": {
+          "sha256": "1d8ea7d9cac80f40620232992aaceacf88d729b455143cd20d80a3545790a135",
+          "bounds": [
+            143.8354972512001,
+            -39.94190753810941,
+            143.8664785410683,
+            -39.91806032183483
+          ]
+        },
+        "whitemark": {
+          "sha256": "ff53b6179567976cbdf78711ea56b385602e7a355636608b6ce485e61b597d00",
+          "bounds": [
+            148.00180142815205,
+            -40.131652248702906,
+            148.0321821097605,
+            -40.10833033769917
+          ]
+        }
+      }
+    },
+    "search": {
+      "providers": [
+        "osm-tiles-scoped-candidate",
+        "fallingfruit"
+      ],
+      "index_sha256": "7ec922694100f3b8954db222c0fb22e8215630241a8e789ae228329c40b36931",
+      "rows": 50206
+    }
+  },
+  "policy": {
+    "offline_runtime_required": true,
+    "include_user_data": false,
+    "physical_write_enabled": false,
+    "geographic_complete": false,
+    "publication": false
+  },
+  "terrain_overlay": {
+    "resource_id": "terrain.statewide",
+    "library": "content/resource-library.json",
+    "native_detail": "retained-acquisition"
+  }
+}

@@ -1,0 +1,50 @@
+{
+  "schema": "phoenix.module-awareness/v1",
+  "state": "discovery-only",
+  "source": {
+    "repository": "Geeboh/The-Adaptive-Disaster-Appliance",
+    "path": "profiles/deployments/tasmania-phoenix.json",
+    "git_blob": "f547f0afe2fdb5247ddd8aec782f50723f487ab8",
+    "retrieved_on": "2026-12-31"
+  },
+  "region": {"id":"tasmania-operational","bbox_wsen":[143.5,-44.0,149.0,-39.0],"geographic_complete":false,"publication":false},
+  "modules": [
+    {
+      "id":"osm","feature":"OSM","packages":["osm-tiles-candidate","map-server","prepared-basemap"],"depends_on":[],
+      "artifacts":[{"id":"scoped-candidate","identity":"c8f25bcfba4b1993a3742c98ac99b0c85d21d6e84e4a8fea4b781b9dfac61210","identity_kind":"legacy-semantic-identity","bytes":null},{"id":"source-profile","identity":"6af9774b99915fd66a5731479176841348125558e73d929d1e74b1920c34f24f","identity_kind":"declared-sha256","bytes":null},{"id":"consumer-readiness","identity":"0ee71b50e51c831a148e7a68971ce5b51d3c0d34293f701c33a2a6b0b1f4a12e","identity_kind":"declared-sha256","bytes":null},{"id":"profile-admission","identity":"42759be1972ac9f53c4f3a66b81745f6fd45d8eca45f40c7045e6e26f489127e","identity_kind":"declared-sha256","bytes":null}],
+      "legacy_evidence":["profiles/osm-scoped-candidate.json (blob 25f8684b5636c1241275d6f9219fa4d7427fa964)","profiles/osm-scoped-source-profile.json (referenced; not fetched)","profiles/osm-scoped-candidate-manifest.json (referenced; not fetched)"],
+      "missing":["exact per-object closure and byte sizes","raw acquisition and reproducible scoped OSM recipe","license and authority review","geographic and boundary-consumer qualification"],"limitations":["geographic_complete=false","boundary_consumers_enabled=false","publication=false"]
+    },
+    {
+      "id":"eox","feature":"EOX","packages":["satellite-tiles","prepared-imagery"],"depends_on":[],
+      "artifacts":[{"id":"eox-2016-wmts-v2-cache","identity":"5d3b888f33a151891da56a5002ee8e3d274b321f8286380a2cd992983d431868","identity_kind":"declared-sha256","bytes":402739200}],
+      "legacy_evidence":["profiles/eox-resource.json (blob b0c504febc44c05b28d389a5b8865d6193365813)"],
+      "missing":["verified cache object","approved source terms and acquisition descriptor","qualified WMTS reconstruction adapter and deterministic closure"],"limitations":["declared bounds [143.5,-44,149,-39]","declared zooms 0–14","legacy cache identity is not proof of availability"]
+    },
+    {
+      "id":"routing","feature":"Routing","packages":["valhalla","route-planner"],"depends_on":["osm"],
+      "artifacts":[{"id":"routing-manifest","identity":"d88559123ecf5a37e7b1ea1daed5650dca5108293d2933797560bd092c89dbe3","identity_kind":"declared-sha256","bytes":null},{"id":"native-routing-manifest","identity":"985145cc2eb73e05cf90d32e2c2cb20f7711ed7466ade2c20c9666af12198fa5","identity_kind":"declared-sha256","bytes":null}],
+      "legacy_evidence":["content/routing/manifest.json (referenced; not fetched)"],
+      "missing":["graph object closure and sizes","pinned native software and source-to-graph recipe","scope, licensing and offline routing qualification"],"limitations":["declared modes: walk, bike, drive","no complete geography claim"]
+    },
+    {
+      "id":"fallingfruit","feature":"FallingFruit","packages":["fallingfruit"],"depends_on":[],
+      "artifacts":[{"id":"bundle","identity":"f0741b5f231917bc594740229447c229cdf92d1b30182e5c9b90e79b11789673","identity_kind":"declared-sha256","bytes":null}],
+      "legacy_evidence":["profiles/fallingfruit-resource.json (blob 06f41e7d309959846570d56d64e62d2230a98b03)"],
+      "missing":["raw and derived object closure and sizes","qualified regional transformation","source terms, privacy/withholding and publication review"],"limitations":["legacy profile declares 889 published rows and 5 withheld; not independently verified"]
+    },
+    {
+      "id":"hillshade","feature":"Hillshade","packages":["island-pilots","prepared-terrain"],"depends_on":[],
+      "artifacts":[{"id":"currie-pilot","identity":"1d8ea7d9cac80f40620232992aaceacf88d729b455143cd20d80a3545790a135","identity_kind":"declared-sha256","bytes":null},{"id":"whitemark-pilot","identity":"ff53b6179567976cbdf78711ea56b385602e7a355636608b6ce485e61b597d00","identity_kind":"declared-sha256","bytes":null}],
+      "legacy_evidence":["content/pilots.json (referenced; not fetched)","content/resource-library.json (referenced; not fetched)","terrain.statewide/native_detail=retained-acquisition"],
+      "missing":["verified retained statewide DEM and exact acquisition manifest","prepared display and on-demand numerical dependencies","native ABI and data qualification","resource ceiling and disk-scale measurement"],"limitations":["pilot identities do not establish statewide terrain completeness"]
+    },
+    {
+      "id":"search","feature":"Search","packages":["search-universal"],"depends_on":["osm","fallingfruit"],
+      "artifacts":[{"id":"index","identity":"7ec922694100f3b8954db222c0fb22e8215630241a8e789ae228329c40b36931","identity_kind":"declared-sha256","bytes":null}],
+      "legacy_evidence":["providers osm-tiles-scoped-candidate and fallingfruit named in deployment profile"],
+      "missing":["exact index and provider closure","qualified source-to-index recipe","license/visibility and offline search qualification"],"limitations":["legacy profile declares 50206 rows; not independently verified"]
+    }
+  ],
+  "execution_authorized": false
+}
