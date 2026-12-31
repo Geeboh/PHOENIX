@@ -8,6 +8,7 @@ from urllib.request import build_opener, HTTPRedirectHandler, ProxyHandler, Requ
 from shared import contract as c
 from shared import references as refs
 from shared import representations as rep
+from phoenix.range_sources import RangeSources
 
 class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self,*args,**kwargs): raise c.ContractError('redirects denied')
@@ -51,7 +52,7 @@ class RunJournal:
 
 class Engine:
     def __init__(self,root,seed,plan_raw,plan_sig,release_pub,handoff_pub,signing_key,passphrase=None,
-                 workers=4,max_store_bytes=1<<40,free_floor_bytes=64<<30,approved_hosts=(),network_budget=0,vault=None,reference_run=None,encoded_seed=None,progressive=False):
+                 workers=4,max_store_bytes=1<<40,free_floor_bytes=64<<30,approved_hosts=(),network_budget=0,vault=None,reference_run=None,encoded_seed=None,progressive=False,range_sources=()):
         c.require(bool(vault)==bool(reference_run),'Vault and reference run must be supplied together')
         self.vault=Path(vault) if vault else None; self.reference_run=reference_run; self.references={}; self.checked_references=set()
         self.root=Path(root); self.seed=Path(seed) if seed else None
@@ -60,6 +61,7 @@ class Engine:
         self.handoff_pub=Path(handoff_pub); self.signing_key=Path(signing_key); self.passphrase=passphrase
         c.require(c.small(release_pub,65536)!=c.small(handoff_pub,65536),'release and recovery trust roles must use distinct configured public keys')
         self.plan,self.nodes=c.load_plan(plan_raw,plan_sig,release_pub); self.plan_id=c.digest(plan_raw)
+        self.range_sources=RangeSources(range_sources,self.nodes,self.root)
         c.require(type(workers) is int and 1<=workers<=128,'invalid worker budget')
         affinity=len(os.sched_getaffinity(0)) if hasattr(os,'sched_getaffinity') else (os.cpu_count() or 1)
         # CPU quota is an independent upper bound where cgroup v2 exposes it.
@@ -121,7 +123,15 @@ class Engine:
     def _chunks(self,n):
         if n['kind']=='source':
             p=self.seed/n['sha256'] if self.seed else None
-            if self.encoded_seed is not None and n['bytes']<=rep.MAX_BLOCK:
+            if n['sha256'] in self.range_sources.locators:
+                try: data=rep.read_block(n['sha256'],n['bytes'],raw=self.seed,encoded=self.encoded_seed)
+                except c.ContractError:
+                    try: data=self.range_sources.read(n)
+                    except c.ContractError:
+                        if not n.get('urls'): raise
+                        yield from self._network(n); return
+                yield data
+            elif self.encoded_seed is not None and n['bytes']<=rep.MAX_BLOCK:
                 try: data=rep.read_block(n['sha256'],n['bytes'],raw=self.seed,encoded=self.encoded_seed)
                 except c.ContractError:
                     if not n.get('urls'): raise

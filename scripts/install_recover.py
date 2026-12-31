@@ -13,6 +13,7 @@ def main(argv=None):
         p.add_argument('--'+name,type=pathlib.Path,required=True)
     for name in ('seed','encoded-seed','vault','passphrase-file'):
         p.add_argument('--'+name,type=pathlib.Path)
+    p.add_argument('--range-source',action='append',default=[])
     p.add_argument('--reference-run'); p.add_argument('--reference-resources',action='store_true')
     p.add_argument('--workers',type=int,default=4); p.add_argument('--max-store-bytes',type=int,default=1<<40)
     p.add_argument('--free-floor-bytes',type=int,default=64<<30)
@@ -35,6 +36,7 @@ def main(argv=None):
             for name in ('store','plan','plan-signature','release-pub','handoff-pub','handoff-key','seed','encoded-seed','vault','reference-run','passphrase-file','workers','max-store-bytes','free-floor-bytes'):
                 value=getattr(a,name.replace('-','_'))
                 if value is not None: cmd.extend(('--'+name,str(value)))
+            for spec in a.range_source: cmd.extend(('--range-source',spec))
             subprocess.run(cmd,check=True)
             handoff=a.store/'handoffs'/plan_id
             receipt,_,_=c.validate_handoff(handoff,a.store/'objects',a.release_pub,a.handoff_pub)

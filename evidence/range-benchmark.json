@@ -1,0 +1,31 @@
+{
+  "scope": "synthetic warm-cache local reads; ten trials each; not field evidence",
+  "resource_bytes": 20971520,
+  "map_validation_ms": 35.09,
+  "results": [
+    {
+      "case": "64 KiB aligned",
+      "returned_bytes": 65536,
+      "median_ms": 3.76,
+      "peak_traced_bytes": 4325499
+    },
+    {
+      "case": "64 KiB cross-block",
+      "returned_bytes": 65536,
+      "median_ms": 10.683,
+      "peak_traced_bytes": 8426400
+    },
+    {
+      "case": "4 MiB aligned",
+      "returned_bytes": 4194304,
+      "median_ms": 5.175,
+      "peak_traced_bytes": 12583099
+    },
+    {
+      "case": "4 MiB cross-block",
+      "returned_bytes": 4194304,
+      "median_ms": 7.855,
+      "peak_traced_bytes": 12583131
+    }
+  ]
+}

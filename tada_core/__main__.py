@@ -9,6 +9,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from shared import contract as c
 from shared import references as refs
+from tada_core import ranges
 
 @contextlib.contextmanager
 def install_lease(root):
@@ -50,7 +51,7 @@ def _active(root,selector='active.json'):
     c.require(isinstance(a['catalogue'],list) and bool(a['catalogue']),'invalid catalogue')
     return a
 
-def verify_installed(root,selector='active.json',include_references=False):
+def verify_installed(root,selector='active.json',include_references=False,include_nodes=False):
     c.private_dir(root); a=_active(root,selector); objects=c.private_dir(root/'objects'); base=c.private_dir(root/'bootstrap'); evidence=c.private_dir(root/'evidence')
     c.verify_file(base/'tada-core.pyz',a['core_sha256'],a['core_bytes'])
     rec=c.small(evidence/'handoff.json'); c.require(c.digest(rec)==a['receipt_sha256'],'installed handoff receipt changed')
@@ -66,7 +67,10 @@ def verify_installed(root,selector='active.json',include_references=False):
         expected={'protocol':'tada.bootstrap-qualification/v1','plan_sha256':a['plan_sha256'],'instance_id':a['instance_id'],'health':True,'authentication':True,'catalogue':True,'resource_integrity':True,'scope':'local-bootstrap-only'}
         c.require(qualification==expected,'missing or mismatched candidate qualification receipt')
     token=read_token(root)
-    return (a,token,refs.load_manifest(evidence,receipt,nodes)) if include_references else (a,token)
+    result=(a,token)
+    if include_references: result+=(refs.load_manifest(evidence,receipt,nodes),)
+    if include_nodes: result+=(nodes,)
+    return result
 
 def read_token(root):
     p=root/'admin.token'; s=p.lstat(); c.require(stat.S_ISREG(s.st_mode) and s.st_uid==os.getuid() and stat.S_IMODE(s.st_mode)==0o600,'unsafe admin credential file')
@@ -88,6 +92,8 @@ def install(root,store,handoff,release_pub,handoff_pub,free_floor,reference_reso
         for ref in references.values():
             source=Path(ref['root']); target=root.resolve()
             c.require(ref['stamp']['dev']==target_device and source!=target and source not in target.parents and target not in source.parents,'reference source must share target filesystem and be disjoint')
+    # Reject unsupported or inconsistent large maps before creating the target.
+    ranges.maps_for(nodes,store/'objects',references)
     c.private_dir(root,create=True); c.fsync_dir(root.parent)
     with install_lease(root):
         active=root/'active.json'
@@ -162,8 +168,19 @@ def qualify_candidate(root,a):
                 catalogue=c.parse(request('/catalogue',True,2*c.MAX_PLAN)); c.require(catalogue['resources']==a['catalogue'],'candidate catalogue mismatch')
                 for n in a['catalogue']:
                     c.require(time.monotonic()<end,'candidate qualification deadline exceeded')
-                    c.require(n['bytes']<=c.MAX_JSON,'resource exceeds bootstrap probe scope')
-                    data=request('/resource/'+n['id'],True,n['bytes']); c.require(len(data)==n['bytes'] and c.digest(data)==n['sha256'],'candidate resource probe failed')
+                    if n['bytes']<=c.MAX_JSON:
+                        data=request('/resource/'+n['id'],True,n['bytes']); c.require(len(data)==n['bytes'] and c.digest(data)==n['sha256'],'candidate resource probe failed')
+                    else:
+                        digest=hashlib.sha256()
+                        for start in range(0,n['bytes'],ranges.MAX_RANGE):
+                            c.require(time.monotonic()<end,'candidate range qualification deadline exceeded')
+                            stop=min(start+ranges.MAX_RANGE,n['bytes'])
+                            headers={'Authorization':'Bearer '+token,'Range':f'bytes={start}-{stop-1}'}
+                            with opener.open(Request(base+'/resource/'+n['id'],headers=headers),timeout=3) as response:
+                                c.require(response.status==206 and response.headers.get('Content-Range')==f"bytes {start}-{stop-1}/{n['bytes']}",'candidate range metadata mismatch')
+                                data=response.read(stop-start+1); c.require(len(data)==stop-start,'candidate range length mismatch')
+                                digest.update(data)
+                        c.require(digest.hexdigest()==n['sha256'],'candidate ranged resource differs from pin')
                 c.require(proc.poll() is None,'candidate stopped during qualification')
             finally:
                 if proc.poll() is None:
@@ -176,13 +193,16 @@ def qualify_candidate(root,a):
         c.atomic_bytes(root/'candidate-qualification.json',c.canonical({'protocol':'tada.bootstrap-qualification/v1','plan_sha256':a['plan_sha256'],'instance_id':a['instance_id'],'health':True,'authentication':True,'catalogue':True,'resource_integrity':True,'scope':'local-bootstrap-only'}),0o400)
 
 def serve(root,port,ready_file,selector='active.json'):
-    a,token,references=verify_installed(root,selector,include_references=True)
+    a,token,references,nodes=verify_installed(root,selector,include_references=True,include_nodes=True)
+    block_maps=ranges.maps_for(nodes,root/'objects',references)
     catalogue={n['id']:n for n in a['catalogue']}
     class Handler(BaseHTTPRequestHandler):
         def log_message(self,fmt,*args): pass  # No credential-bearing request logs.
-        def send(self,status,value,content_type='application/json'):
+        def send(self,status,value,content_type='application/json',headers=()):
             raw=value if isinstance(value,bytes) else c.canonical(value)
-            self.send_response(status); self.send_header('Content-Type',content_type); self.send_header('Content-Length',str(len(raw))); self.send_header('Cache-Control','no-store'); self.send_header('X-Content-Type-Options','nosniff'); self.end_headers(); self.wfile.write(raw)
+            self.send_response(status); self.send_header('Content-Type',content_type); self.send_header('Content-Length',str(len(raw))); self.send_header('Cache-Control','no-store'); self.send_header('X-Content-Type-Options','nosniff');
+            for key,val in headers: self.send_header(key,val)
+            self.end_headers(); self.wfile.write(raw)
         def do_GET(self):
             if self.path=='/health': return self.send(200,{'state':'ready','profile':a['profile'],'instance_id':a['instance_id'],'scope':'bootstrap-only'})
             if self.path=='/':
@@ -193,6 +213,17 @@ def serve(root,port,ready_file,selector='active.json'):
             if self.path.startswith('/resource/'):
                 ident=self.path.removeprefix('/resource/'); n=catalogue.get(ident)
                 if not n: return self.send(404,{'error':'resource not found'})
+                if ident in block_maps:
+                    size=n['bytes']
+                    try:
+                        values=self.headers.get_all('Range',[])
+                        c.require(len(values)==1,'exactly one Range header required')
+                        start,stop=ranges.parse_range(values[0],size)
+                    except ValueError:
+                        return self.send(416,{'error':'explicit single range up to 4 MiB required'},headers=(('Content-Range',f'bytes */{size}'),('Accept-Ranges','bytes')))
+                    try: raw=block_maps[ident].read(start,stop)
+                    except (OSError,ValueError): return self.send(503,{'error':'resource integrity failure'})
+                    return self.send(206,raw,'application/octet-stream',(('Content-Range',f'bytes {start}-{stop-1}/{size}'),('Accept-Ranges','bytes')))
                 try:
                     # The bootstrap probe is intentionally bounded; big resources will require a qualified serving module.
                     c.require(n['bytes']<=c.MAX_JSON,'resource exceeds bootstrap probe limit')

@@ -66,3 +66,5 @@ See [local rehearsal and inventory matching](docs/LOCAL-REHEARSAL.md) for a one-
 ## Owner-approved recovery programme
 
 PHOENIX is the official installation and recovery foundation, with TADA retaining independent admission and activation. See the [approved mandate](docs/RECOVERY-MANDATE.md) and [first executable increment](docs/PROGRAMME-INCREMENT-01.md) for bounded interchangeable Vault block adapters, event-driven recursive dependencies, progressive capacity reservation and the unified local installer/recovery prototype. These extend the existing v1/v2 paths without granting production admission or source-deletion authority.
+
+The [second recovery increment](docs/PROGRAMME-INCREMENT-02.md) adds signed large-resource block maps, read-only candidate-plan description, direct alternative file-range sources and independently verified authenticated range serving. This is an isolated local qualification path, not a production regional installation.
