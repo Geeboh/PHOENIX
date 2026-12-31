@@ -54,3 +54,7 @@ The three zipapps are reproducible builds from separate source packages. `vault`
 Data flow: approved roots → vault objects and provenance → separately signed desired-state plan → PHOENIX verified closure → signed handoff → TADA receiver verifies/imports → isolated candidate startup/auth/resource probes → active local bootstrap. PHOENIX does not start, install, supervise or grow TADA. Growth is frozen until complete target qualification.
 
 The initial inventory now reports per-root logical byte totals, same-device placement, skipped directories and observed vault free bytes. Metadata journal rows use bounded cohorts (128 records or one second); objects retain independent durable publication and reclaim receipts retain individual ordered barriers. A terminal complete journal is required before any cleanup is eligible. Physical savings are never inferred from logical sizes.
+
+## In-place resource reuse and boot cleanup
+
+See [in-place references and offline boot release comparison](docs/INPLACE-REFERENCES.md). Prefer non-copying reference inventories for data already on the Vault filesystem. Signed v2 handoffs distinguish external references from materialized objects; original v1 portable handoffs remain supported. Hidden release trees require exact comparison, held data snapshot protection and exclusive offline reclamation.

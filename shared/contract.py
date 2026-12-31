@@ -7,6 +7,7 @@ from pathlib import Path
 
 VERSION = 'phoenix.plan/v1'
 HANDOFF = 'phoenix.handoff/v1'
+REFERENCE_HANDOFF = 'phoenix.handoff/v2'
 MAX_JSON = 16 * 1024 * 1024
 MAX_PLAN = 2 * 1024 * 1024
 MAX_NODES = 10000
@@ -62,10 +63,20 @@ def verify_file(path, sha, size):
     require(count==size and h.hexdigest()==sha,'content hash mismatch')
 
 def private_dir(path, create=False):
-    path=Path(path)
-    if create: path.mkdir(mode=0o700, parents=False, exist_ok=True)
-    s=path.lstat()
-    require(path.is_dir() and not path.is_symlink() and s.st_uid==os.getuid() and stat.S_IMODE(s.st_mode)==0o700,'directory must be owner-only (0700): '+str(path))
+    path=Path(path); created=False
+    if create:
+        try: path.mkdir(mode=0o700, parents=False); created=True
+        except FileExistsError: pass
+    fd=os.open(path,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW|os.O_CLOEXEC)
+    try:
+        s=os.fstat(fd)
+        require(s.st_uid==os.getuid(),'directory owner mismatch: '+str(path))
+        # Linux may inherit setgid from the parent even with mkdir(0700).
+        # ONLY normalize a directory we just created; never silently change existing permissions.
+        if created: os.fchmod(fd,0o700); s=os.fstat(fd)
+        require(stat.S_IMODE(s.st_mode)==0o700 and (s.st_dev,s.st_ino)==(path.lstat().st_dev,path.lstat().st_ino),
+                f'directory must be owner-only (0700): {path} (actual {stat.S_IMODE(s.st_mode):04o}, uid {s.st_uid})')
+    finally: os.close(fd)
     return path
 
 def fsync_dir(path):
@@ -175,13 +186,18 @@ def validate_handoff(directory, objects, release_pub, handoff_pub):
     require(directory.is_dir() and not directory.is_symlink() and objects.is_dir() and not objects.is_symlink(),'unsafe handoff or object directory')
     raw=small(directory/'handoff.json'); sig=small(directory/'handoff.sig',64); verify(raw,sig,handoff_pub)
     receipt=parse(raw); require(canonical(receipt)==raw,'handoff not canonical')
-    exact_keys(receipt,('protocol','state','plan_sha256','profile','closure','journal_sha256','limitations'))
-    require(receipt['protocol']==HANDOFF and receipt['state']=='complete','incomplete or unsupported handoff')
-    require(receipt['limitations']==['resource-closure-only','not-installed-qualification'],'unexpected limitations')
+    exact_keys(receipt,('protocol','state','plan_sha256','profile','closure','journal_sha256','limitations'),('references_sha256',))
+    require(receipt['protocol'] in (HANDOFF,REFERENCE_HANDOFF) and receipt['state']=='complete','incomplete or unsupported handoff')
+    expected=['resource-closure-only','not-installed-qualification']
+    if receipt['protocol']==REFERENCE_HANDOFF: expected+=['external-resources-required','not-independent-backup']
+    require(receipt['limitations']==expected,'unexpected limitations')
+    require(('references_sha256' in receipt)==(receipt['protocol']==REFERENCE_HANDOFF),'reference envelope mismatch')
     plan_raw=small(directory/'plan.json',MAX_PLAN); plan_sig=small(directory/'plan.sig',64)
     plan,nodes=load_plan(plan_raw,plan_sig,release_pub)
     require(receipt['plan_sha256']==digest(plan_raw) and receipt['profile']==plan['profile'],'plan identity mismatch')
     require(receipt['closure']==closure(nodes),'handoff closure mismatch')
+    from shared import references as refs
+    references=refs.load_manifest(directory,receipt,nodes)
     journal=small(directory/'journal.jsonl',MAX_JSON); require(digest(journal)==receipt['journal_sha256'],'journal hash mismatch')
     require(journal.endswith(b'\n'),'incomplete journal snapshot')
     seen=set(); run_id=None; last=None
@@ -191,13 +207,15 @@ def validate_handoff(directory, objects, release_pub, handoff_pub):
         if seq==1:
             run_id=event.get('run_id'); require(event.get('event')=='run_started' and isinstance(run_id,str) and len(run_id)==32,'invalid run start')
         require(event.get('run_id')==run_id,'journal run identity mismatch')
-        if event.get('event')=='node_durable':
+        if event.get('event') in ('node_durable','node_reference_verified'):
             i=event.get('node'); require(isinstance(i,str) and i in nodes and i not in seen,'invalid node durability receipt')
-            require(event.get('sha256')==nodes[i]['sha256'] and event.get('bytes')==nodes[i]['bytes'] and event.get('action') in ('created','reused'),'node durability pin mismatch'); seen.add(i)
+            external=nodes[i]['sha256'] in references
+            require(event.get('sha256')==nodes[i]['sha256'] and event.get('bytes')==nodes[i]['bytes'],'node pin mismatch')
+            require((event['event']=='node_reference_verified' and event.get('action')=='referenced') if external else (event['event']=='node_durable' and event.get('action') in ('created','reused')),'node evidence kind mismatch'); seen.add(i)
         last=event
     require(last is not None and last.get('event')=='resource_closure_verified' and last.get('nodes')==len(nodes) and seen==set(nodes),'journal does not establish complete resource closure')
     checked=set()
     for n in nodes.values():
         if n['sha256'] not in checked:
-            verify_file(objects/n['sha256'],n['sha256'],n['bytes']); checked.add(n['sha256'])
+            refs.verify_object(objects,references,n['sha256'],n['bytes']); checked.add(n['sha256'])
     return receipt,plan,nodes

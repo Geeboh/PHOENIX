@@ -8,6 +8,7 @@ from urllib.error import HTTPError
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from shared import contract as c
+from shared import references as refs
 
 @contextlib.contextmanager
 def install_lease(root):
@@ -49,7 +50,7 @@ def _active(root,selector='active.json'):
     c.require(isinstance(a['catalogue'],list) and bool(a['catalogue']),'invalid catalogue')
     return a
 
-def verify_installed(root,selector='active.json'):
+def verify_installed(root,selector='active.json',include_references=False):
     c.private_dir(root); a=_active(root,selector); objects=c.private_dir(root/'objects'); base=c.private_dir(root/'bootstrap'); evidence=c.private_dir(root/'evidence')
     c.verify_file(base/'tada-core.pyz',a['core_sha256'],a['core_bytes'])
     rec=c.small(evidence/'handoff.json'); c.require(c.digest(rec)==a['receipt_sha256'],'installed handoff receipt changed')
@@ -64,25 +65,33 @@ def verify_installed(root,selector='active.json'):
         qualification=c.parse(c.small(root/'candidate-qualification.json',4096))
         expected={'protocol':'tada.bootstrap-qualification/v1','plan_sha256':a['plan_sha256'],'instance_id':a['instance_id'],'health':True,'authentication':True,'catalogue':True,'resource_integrity':True,'scope':'local-bootstrap-only'}
         c.require(qualification==expected,'missing or mismatched candidate qualification receipt')
-    token=read_token(root); return a,token
+    token=read_token(root)
+    return (a,token,refs.load_manifest(evidence,receipt,nodes)) if include_references else (a,token)
 
 def read_token(root):
     p=root/'admin.token'; s=p.lstat(); c.require(stat.S_ISREG(s.st_mode) and s.st_uid==os.getuid() and stat.S_IMODE(s.st_mode)==0o600,'unsafe admin credential file')
     token=c.small(p,256).decode('ascii').strip(); c.require(len(token)==43 and all(x in 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-' for x in token),'invalid admin token')
     return token
 
-def install(root,store,handoff,release_pub,handoff_pub,free_floor):
+def install(root,store,handoff,release_pub,handoff_pub,free_floor,reference_resources=False):
     # Trust is supplied externally. Never execute a program found in an unverified handoff.
     c.require(type(free_floor) is int and free_floor>=0,'invalid free floor')
     store=Path(store); handoff=Path(handoff); root=Path(root)
     c.require(root.resolve()!=store.resolve() and store.resolve() not in root.resolve().parents and root.resolve() not in store.resolve().parents,'target and resource store must be independent siblings')
     # Verify plan, signatures, journal and every object before any target write.
     receipt,plan,nodes=c.validate_handoff(handoff,store/'objects',release_pub,handoff_pub)
+    references=refs.load_manifest(handoff,receipt,nodes)
+    c.require(not references or reference_resources,'external resource handoff requires explicit --reference-resources')
+    if references:
+        target_device=(root if root.exists() else root.parent).stat().st_dev
+        for ref in references.values():
+            source=Path(ref['root']); target=root.resolve()
+            c.require(ref['stamp']['dev']==target_device and source!=target and source not in target.parents and target not in source.parents,'reference source must share target filesystem and be disjoint')
     c.private_dir(root,create=True); c.fsync_dir(root.parent)
     with install_lease(root):
         active=root/'active.json'
         if active.exists() or active.is_symlink():
-            a,_=verify_installed(root); c.require(a['plan_sha256']==receipt['plan_sha256'],'active target differs; updates not in bootstrap scope')
+            a,_,installed_refs=verify_installed(root,include_references=True); c.require(installed_refs==references,'installed reference policy differs'); c.require(a['plan_sha256']==receipt['plan_sha256'],'active target differs; updates not in bootstrap scope')
             c.require(c.small(root/'evidence'/'release.pub',65536)==c.small(release_pub,65536) and c.small(root/'evidence'/'handoff.pub',65536)==c.small(handoff_pub,65536),'installed trust roots differ')
             with c.regular_open(active) as f: os.fsync(f.fileno())
             c.fsync_dir(root)
@@ -90,14 +99,15 @@ def install(root,store,handoff,release_pub,handoff_pub,free_floor):
         objects=mkdir(root,'objects'); boot_dir=mkdir(root,'bootstrap'); evidence=mkdir(root,'evidence')
         boot=next(n for n in nodes.values() if n['role']=='bootstrap')
         unique={n['sha256']:n['bytes'] for n in nodes.values()}
-        demand=sum(size for sha,size in unique.items() if not (objects/sha).exists())+boot['bytes']+2*c.MAX_JSON+2*c.MAX_PLAN
+        demand=sum(size for sha,size in unique.items() if sha not in references and not (objects/sha).exists())+boot['bytes']+2*c.MAX_JSON+2*c.MAX_PLAN
         c.require(shutil.disk_usage(root).free>=free_floor+demand,'target free-space floor would be crossed')
         for sha,size in unique.items():
+            if sha in references: continue
             c.require(shutil.disk_usage(root).free>=free_floor+(0 if (objects/sha).exists() else size),'target free-space floor reached')
             copy_pinned(store/'objects'/sha,objects/sha,sha,size)
         copy_pinned(objects/boot['sha256'],boot_dir/'tada-core.pyz',boot['sha256'],boot['bytes'])
         # Retain handoff evidence and trust roots independently of PHOENIX.
-        for name in ('handoff.json','handoff.sig','plan.json','plan.sig','journal.jsonl'):
+        for name in ('handoff.json','handoff.sig','plan.json','plan.sig','journal.jsonl')+(('references.json',) if references else ()):
             raw=c.small(handoff/name)
             dst=evidence/name
             if dst.exists() or dst.is_symlink(): c.require(c.small(dst)==raw,'existing staged evidence differs')
@@ -165,7 +175,8 @@ def qualify_candidate(root,a):
         c.atomic_bytes(root/'candidate-qualification.json',c.canonical({'protocol':'tada.bootstrap-qualification/v1','plan_sha256':a['plan_sha256'],'instance_id':a['instance_id'],'health':True,'authentication':True,'catalogue':True,'resource_integrity':True,'scope':'local-bootstrap-only'}),0o400)
 
 def serve(root,port,ready_file,selector='active.json'):
-    a,token=verify_installed(root,selector); catalogue={n['id']:n for n in a['catalogue']}
+    a,token,references=verify_installed(root,selector,include_references=True)
+    catalogue={n['id']:n for n in a['catalogue']}
     class Handler(BaseHTTPRequestHandler):
         def log_message(self,fmt,*args): pass  # No credential-bearing request logs.
         def send(self,status,value,content_type='application/json'):
@@ -184,7 +195,7 @@ def serve(root,port,ready_file,selector='active.json'):
                 try:
                     # The bootstrap probe is intentionally bounded; big resources will require a qualified serving module.
                     c.require(n['bytes']<=c.MAX_JSON,'resource exceeds bootstrap probe limit')
-                    raw=c.small(root/'objects'/n['sha256'],c.MAX_JSON); c.require(len(raw)==n['bytes'] and c.digest(raw)==n['sha256'],'resource integrity failure')
+                    raw=refs.small_object(root/'objects',references,n['sha256'],n['bytes']); c.require(len(raw)==n['bytes'] and c.digest(raw)==n['sha256'],'resource integrity failure')
                 except (OSError,ValueError): return self.send(503,{'error':'resource integrity or size failure'})
                 return self.send(200,raw,'application/octet-stream')
             return self.send(404,{'error':'not found'})
@@ -197,12 +208,12 @@ def serve(root,port,ready_file,selector='active.json'):
 
 def main(argv=None):
     p=argparse.ArgumentParser(prog='tada-core',description='Independent minimal TADA handoff receiver')
-    sub=p.add_subparsers(dest='command',required=True); i=sub.add_parser('install'); i.add_argument('--target',required=True,type=Path); i.add_argument('--store',required=True,type=Path); i.add_argument('--handoff',required=True,type=Path); i.add_argument('--release-pub',required=True,type=Path); i.add_argument('--handoff-pub',required=True,type=Path); i.add_argument('--free-floor-bytes',type=int,default=64<<30)
+    sub=p.add_subparsers(dest='command',required=True); i=sub.add_parser('install'); i.add_argument('--target',required=True,type=Path); i.add_argument('--store',required=True,type=Path); i.add_argument('--handoff',required=True,type=Path); i.add_argument('--release-pub',required=True,type=Path); i.add_argument('--handoff-pub',required=True,type=Path); i.add_argument('--reference-resources',action='store_true',help='retain external pinned references; not an independent copy'); i.add_argument('--free-floor-bytes',type=int,default=64<<30)
     s=sub.add_parser('serve'); s.add_argument('--target',required=True,type=Path); s.add_argument('--port',type=int,default=8080); s.add_argument('--ready-file',type=Path); s.add_argument('--candidate',action='store_true',help=argparse.SUPPRESS)
     v=sub.add_parser('verify'); v.add_argument('--target',required=True,type=Path)
     a=p.parse_args(argv)
     try:
-        if a.command=='install': result=install(a.target,a.store,a.handoff,a.release_pub,a.handoff_pub,a.free_floor_bytes); print(json.dumps({'state':'bootstrap-closure-installed','instance_id':result['instance_id'],'plan_sha256':result['plan_sha256'],'uat_ready':False}))
+        if a.command=='install': result=install(a.target,a.store,a.handoff,a.release_pub,a.handoff_pub,a.free_floor_bytes,a.reference_resources); print(json.dumps({'state':'bootstrap-closure-installed','instance_id':result['instance_id'],'plan_sha256':result['plan_sha256'],'uat_ready':False}))
         elif a.command=='verify': result,_=verify_installed(a.target); print(json.dumps({'state':'bootstrap-closure-verified','instance_id':result['instance_id'],'plan_sha256':result['plan_sha256']}))
         else: serve(a.target,a.port,a.ready_file,'candidate.json' if a.candidate else 'active.json')
         return 0

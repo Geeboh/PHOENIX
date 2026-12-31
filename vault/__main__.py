@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse, contextlib, fcntl, hashlib, json, os, shutil, stat, sys, tempfile, time, uuid
 from pathlib import Path
 from shared import contract as c
+from shared import references as refs
 
 DATA_SUFFIXES={'.pbf','.mbtiles','.pmtiles','.tif','.tiff','.gpkg','.geojson','.fgb','.dem','.csv','.json','.jsonl','.zip','.tar','.gz','.xz','.zst','.7z','.parquet','.las','.laz','.nc','.grib','.zim','.img','.bin'}
 SKIP_DIRS={'.git','__pycache__','.cache','node_modules','.venv','venv','tmp','temp','scratch','quarantine'}
@@ -60,7 +61,7 @@ def walk(root):
         base=safe_path(base); c.require(base.stat().st_dev==dev,'source directory mount changed during scan')
         for d in list(dirs):
             p=base/d; s=p.lstat()
-            if p.is_symlink() or s.st_dev!=dev or d in SKIP_DIRS or d.startswith(('.pending-','.stage-')):
+            if p.is_symlink() or s.st_dev!=dev or d in SKIP_DIRS or d.startswith(('.pending-','.stage-','.incoming-','.install-','.tmp-','fault-')):
                 dirs.remove(d); yield p,'excluded-directory'
         for f in files:
             p=base/f; s=p.lstat()
@@ -126,8 +127,9 @@ def ingest(path,objects,before,floor,ceiling,used,known_sizes,proof,progress=lam
         try: os.unlink(temp)
         except FileNotFoundError: pass
 
-def index(vault,roots,consolidate,floor,ceiling,include=(),verify_index=False):
+def index(vault,roots,consolidate,floor,ceiling,include=(),verify_index=False,reference=False):
     c.require(floor>=0 and ceiling>0,'invalid storage policy'); roots=check_roots(vault,roots)
+    if reference: c.require(not consolidate and all(r.stat().st_dev==vault.stat().st_dev for r in roots),'references require sources on the Vault filesystem')
     with lease(vault):
         used=used_bytes(vault); c.require(used+1024*1024<=ceiling and shutil.disk_usage(vault).free>=floor+1024*1024,'insufficient space for index journal');
         run=uuid.uuid4().hex; journal=vault/'runs'/(run+'.jsonl'); fd=os.open(journal,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_CLOEXEC,0o600); c.fsync_dir(journal.parent)
@@ -149,7 +151,7 @@ def index(vault,roots,consolidate,floor,ceiling,include=(),verify_index=False):
                 try: os.unlink(tmp)
                 except FileNotFoundError: pass
         try:
-            append(fd,{'event':'start','run':run,'roots':[str(r) for r in roots],'consolidate':consolidate,'verify_index':verify_index,'time_ns':time.time_ns()}); progress_snapshot(force=True)
+            append(fd,{'event':'start','run':run,'roots':[str(r) for r in roots],'consolidate':consolidate,'verify_index':verify_index,'reference':reference,'root_identities':{str(r):refs.identity(r.stat()) for r in roots},'time_ns':time.time_ns()}); progress_snapshot(force=True)
             for root in roots:
                 stats=rootstats[str(root)]
                 for path,kind in walk(root):
@@ -171,6 +173,9 @@ def index(vault,roots,consolidate,floor,ceiling,include=(),verify_index=False):
                                 if state=='duplicate': logical_duplicates+=before['bytes']; stats['duplicate_logical_bytes']+=before['bytes']
                             elif verify_index and kind=='data-candidate':
                                 sha=hash_source(path,before,active); c.require(not c.SHA.fullmatch(path.name) or path.name==sha,'hash-named source contents disagree'); row.update({'sha256':sha,'state':'verified-source-not-imported'})
+                            elif reference and kind=='data-candidate':
+                                row['state']='reference-candidate'
+                                if c.SHA.fullmatch(path.name): row['sha256_hint']=path.name
                             else: row['state']='indexed-not-imported'
                         else:
                             row['state']='excluded'
@@ -184,7 +189,7 @@ def index(vault,roots,consolidate,floor,ceiling,include=(),verify_index=False):
                     if total-durable_entries>=128 or time.monotonic()-last_sync>=1:
                         os.fsync(fd); durable_entries=total; last_sync=time.monotonic(); progress_snapshot(force=True)
                     else: progress_snapshot()
-            summary={'event':'end','run':run,'counts':counts,'entries':total,'durable_entries':total,'new_bytes':copied,'duplicate_logical_bytes':logical_duplicates,'roots':rootstats,'vault_free_start_bytes':free_start,'vault_free_end_bytes':shutil.disk_usage(vault).free,'state':'complete' if not counts.get('failed') else 'incomplete','size_note':'logical file sizes only; excluded directories not traversed; physical reclamation not inferred'}
+            summary={'event':'end','reference':reference,'run':run,'counts':counts,'entries':total,'durable_entries':total,'new_bytes':copied,'duplicate_logical_bytes':logical_duplicates,'roots':rootstats,'vault_free_start_bytes':free_start,'vault_free_end_bytes':shutil.disk_usage(vault).free,'state':'complete' if not counts.get('failed') else 'incomplete','size_note':'logical file sizes only; excluded directories not traversed; physical reclamation not inferred'}
             append(fd,summary); c.atomic_bytes(vault/'latest.json',c.canonical({**summary,'heartbeat_ns':time.time_ns()})); print(json.dumps(summary)); return summary
         except BaseException as exc:
             try: c.atomic_bytes(vault/'latest.json',c.canonical({'run':run,'state':'stopped','entries':total,'durable_entries':durable_entries,'counts':counts,'reason':str(exc)[:300],'heartbeat_ns':time.time_ns()}))
@@ -257,9 +262,10 @@ def restore(vault,path,confirmation,target):
 
 def main(argv=None):
     p=argparse.ArgumentParser(prog='phoenix-vault',description='Explicit-root resource inventory, consolidation, and guarded retired-data reclamation'); sub=p.add_subparsers(dest='command',required=True)
-    for name in ('index','consolidate'):
+    for name in ('index','consolidate','reference'):
         a=sub.add_parser(name); a.add_argument('--vault',required=True,type=Path); a.add_argument('--root',required=True,type=Path,action='append'); a.add_argument('--free-floor-bytes',type=int,default=64<<30); a.add_argument('--max-store-bytes',type=int,default=1<<40); a.add_argument('--include-suffix',action='append',default=[])
-        if name=='index': a.add_argument('--verify',action='store_true',help='hash candidate sources without copying them; never grants cleanup authority')
+        if name in ('index','reference'): a.add_argument('--verify',action='store_true',help='hash candidate sources without copying them; never grants cleanup authority')
+    a=sub.add_parser('repair-private-dir'); a.add_argument('--vault',required=True,type=Path)
     a=sub.add_parser('status'); a.add_argument('--vault',required=True,type=Path)
     a=sub.add_parser('plan-cleanup'); a.add_argument('--vault',required=True,type=Path); a.add_argument('--run',required=True); a.add_argument('--inactive-retired-root',required=True,type=Path); a.add_argument('--limit',type=int,default=1000)
     for name in ('reclaim','restore'):
@@ -268,12 +274,20 @@ def main(argv=None):
         else: a.add_argument('--target',required=True,type=Path)
     args=p.parse_args(argv)
     try:
+        if args.command=='repair-private-dir':
+            vault=safe_path(args.vault)
+            with refs.directory(vault) as fd:
+                st=os.fstat(fd)
+                c.require(st.st_uid==os.getuid() and stat.S_IMODE(st.st_mode) in (0o700,0o2700),'repair only supports owner-only 0700 or inherited 2700')
+                c.require(not os.listdir(fd),'repair only supports an empty directory; inspect existing contents manually')
+                os.fchmod(fd,0o700); os.fsync(fd)
+            c.fsync_dir(vault.parent); print(json.dumps({'vault':str(vault),'mode':'0700'})); return 0
         if args.command=='status':
             vault=safe_path(args.vault); c.private_dir(vault); last=vault/'latest.json'; last_run=c.parse(c.small(last)) if last.exists() else None; disk=shutil.disk_usage(vault); print(json.dumps({'vault':str(vault),'seed':str(vault/'objects'),'free_bytes':disk.free,'total_bytes':disk.total,'latest_index_run':last_run,'note':'advisory inventory; values are not physical-reclamation or admission proof'},indent=2)); return 0
-        if args.command in ('index','consolidate'):
+        if args.command in ('index','consolidate','reference'):
             candidate=prospective_path(args.vault); check_roots(candidate,args.root)
             vault=init_vault(candidate)
-            s=index(vault,args.root,args.command=='consolidate',args.free_floor_bytes,args.max_store_bytes,args.include_suffix,getattr(args,'verify',False)); return 0 if s['state']=='complete' else 2
+            s=index(vault,args.root,args.command=='consolidate',args.free_floor_bytes,args.max_store_bytes,args.include_suffix,getattr(args,'verify',False),args.command=='reference'); return 0 if s['state']=='complete' else 2
         vault=safe_path(args.vault); c.private_dir(vault)
         for name in ('objects','staging','runs','plans','reclaims'): c.private_dir(vault/name)
         if args.command=='plan-cleanup':

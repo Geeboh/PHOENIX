@@ -5,6 +5,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from urllib.request import build_opener, HTTPRedirectHandler, ProxyHandler, Request
 from shared import contract as c
+from shared import references as refs
 
 class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self,*args,**kwargs): raise c.ContractError('redirects denied')
@@ -48,7 +49,9 @@ class RunJournal:
 
 class Engine:
     def __init__(self,root,seed,plan_raw,plan_sig,release_pub,handoff_pub,signing_key,passphrase=None,
-                 workers=4,max_store_bytes=1<<40,free_floor_bytes=64<<30,approved_hosts=(),network_budget=0):
+                 workers=4,max_store_bytes=1<<40,free_floor_bytes=64<<30,approved_hosts=(),network_budget=0,vault=None,reference_run=None):
+        c.require(bool(vault)==bool(reference_run),'Vault and reference run must be supplied together')
+        self.vault=Path(vault) if vault else None; self.reference_run=reference_run; self.references={}; self.checked_references=set()
         self.root=Path(root); self.seed=Path(seed) if seed else None
         self.plan_raw=plan_raw; self.plan_sig=plan_sig; self.release_pub=Path(release_pub)
         self.handoff_pub=Path(handoff_pub); self.signing_key=Path(signing_key); self.passphrase=passphrase
@@ -80,7 +83,7 @@ class Engine:
             for name in files:
                 s=(Path(base)/name).lstat(); c.require(stat.S_ISREG(s.st_mode),'non-regular object in private store'); used+=s.st_size
         unique={n['sha256']:n['bytes'] for n in self.nodes.values()}
-        missing=sum(size for sha,size in unique.items() if not (self.objects/sha).exists())
+        missing=sum(size for sha,size in unique.items() if sha not in self.references and not (self.objects/sha).exists())
         # Reserve headroom for the bounded plan, handoff journal and telemetry. No implicit reclamation.
         reserve=2*c.MAX_JSON+2*c.MAX_PLAN+1024*1024
         c.require(used+missing+reserve<=self.max_store,'store ceiling would be exceeded')
@@ -117,13 +120,13 @@ class Engine:
                 with c.regular_open(p) as f: yield from iter(lambda:f.read(1024*1024),b'')
             else: yield from self._network(n)
         elif n['kind']=='canonical-json':
-            d=self.nodes[n['deps'][0]]; raw=c.small(self.objects/d['sha256'],c.MAX_JSON)
+            d=self.nodes[n['deps'][0]]; raw=refs.small_object(self.objects,self.references,d['sha256'],d['bytes'])
             c.require(len(raw)==d['bytes'] and c.digest(raw)==d['sha256'],'recipe input changed')
             yield c.canonical(c.parse(raw))
         elif n['kind']=='concat':
             for dep in n['deps']:
                 d=self.nodes[dep]; h=hashlib.sha256(); count=0
-                with c.regular_open(self.objects/d['sha256']) as f:
+                with refs.open_object(self.objects,self.references,d['sha256']) as f:
                     while chunk:=f.read(1024*1024):
                         count+=len(chunk); c.require(count<=d['bytes'],'recipe input size changed'); h.update(chunk); yield chunk
                 c.require(count==d['bytes'] and h.hexdigest()==d['sha256'],'recipe input changed')
@@ -131,6 +134,10 @@ class Engine:
     def _recover(self,n):
         sha=n['sha256']; dst=self.objects/sha
         with self.hash_locks[sha]:
+            if sha in self.references:
+                if sha not in self.checked_references:
+                    refs.verify_object(self.objects,self.references,sha,n['bytes']); self.checked_references.add(sha)
+                return 'referenced',0
             if dst.exists() or dst.is_symlink():
                 c.verify_file(dst,sha,n['bytes'])
                 # A prior process may have died between rename and parent sync.
@@ -157,9 +164,10 @@ class Engine:
     def _handoff(self):
         destination=self.handoffs/self.plan_id
         if destination.exists() or destination.is_symlink():
-            c.validate_handoff(destination,self.objects,self.release_pub,self.handoff_pub)
+            existing,_,nodes=c.validate_handoff(destination,self.objects,self.release_pub,self.handoff_pub)
+            c.require(refs.load_manifest(destination,existing,nodes)==self.references,'existing handoff has different reference policy; use an independent store')
             # Establish durability after an interrupted publication.
-            for name in ('plan.json','plan.sig','journal.jsonl','handoff.json','handoff.sig'):
+            for name in ('plan.json','plan.sig','journal.jsonl','handoff.json','handoff.sig')+(('references.json',) if self.references else ()):
                 with c.regular_open(destination/name) as f: os.fsync(f.fileno())
             c.fsync_dir(destination); c.fsync_dir(self.handoffs); return destination
         # Every node has a durable proof from this lease; validate the staged envelope and
@@ -167,9 +175,16 @@ class Engine:
         self.journal.event('resource_closure_verified',nodes=len(self.nodes))
         journal=c.small(self.journal.path,c.MAX_JSON)
         receipt={'protocol':c.HANDOFF,'state':'complete','plan_sha256':self.plan_id,'profile':self.plan['profile'],'closure':c.closure(self.nodes),'journal_sha256':c.digest(journal),'limitations':['resource-closure-only','not-installed-qualification']}
+        extra=[]
+        if self.references:
+            manifest=c.canonical({'protocol':'phoenix.references/v1','objects':self.references})
+            c.require(len(manifest)<=c.MAX_JSON,'reference manifest exceeds limit')
+            receipt['protocol']=c.REFERENCE_HANDOFF; receipt['references_sha256']=c.digest(manifest)
+            receipt['limitations']+=['external-resources-required','not-independent-backup']
+            extra.append(('references.json',manifest))
         raw=c.canonical(receipt); sig=c.sign(raw,self.signing_key,self.passphrase); c.verify(raw,sig,self.handoff_pub)
         stage=Path(tempfile.mkdtemp(prefix='.handoff-',dir=self.handoffs))
-        for name,data in [('plan.json',self.plan_raw),('plan.sig',self.plan_sig),('journal.jsonl',journal),('handoff.json',raw),('handoff.sig',sig)]: c.atomic_bytes(stage/name,data,0o400)
+        for name,data in [('plan.json',self.plan_raw),('plan.sig',self.plan_sig),('journal.jsonl',journal),('handoff.json',raw),('handoff.sig',sig)]+extra: c.atomic_bytes(stage/name,data,0o400)
         c.validate_handoff(stage,self.objects,self.release_pub,self.handoff_pub)
         c.fsync_dir(stage); c.require(not destination.exists(),'unexpected handoff destination'); os.rename(stage,destination); c.fsync_dir(self.handoffs)
         return destination
@@ -179,6 +194,12 @@ class Engine:
             self.objects=ensure_directory(self.root,'objects'); self.handoffs=ensure_directory(self.root,'handoffs'); runs=ensure_directory(self.root,'runs')
             self.journal=RunJournal(runs,self.plan_id)
             try:
+                if self.vault:
+                    self.references=refs.select(self.vault,self.reference_run,self.nodes,self.objects)
+                    # A referenced resource must be outside the private mutable reconstruction store.
+                    for record in self.references.values():
+                        source=Path(record['root']); store=self.root.resolve()
+                        c.require(source!=store and source not in store.parents and store not in source.parents,'reference root overlaps reconstruction store')
                 cap=self.capacity(); self.journal.event('run_started',budget=cap,workers=self.workers); self.snapshot()
                 with cf.ThreadPoolExecutor(max_workers=self.workers,thread_name_prefix='phoenix-resource') as pool:
                     active={}
@@ -204,7 +225,7 @@ class Engine:
                                 self.status[i]='failed'; self.details[i]=type(exc).__name__+': '+str(exc)[:300]; self.journal.event('node_failed',node=i,reason=self.details[i])
                             else:
                                 self.status[i]='verified'; self.details[i]=action; self.committed_bytes+=self.nodes[i]['bytes']; self.new_bytes+=new
-                                self.journal.event('node_durable',node=i,action=action,sha256=self.nodes[i]['sha256'],bytes=self.nodes[i]['bytes'])
+                                self.journal.event('node_reference_verified' if action=='referenced' else 'node_durable',node=i,action=action,sha256=self.nodes[i]['sha256'],bytes=self.nodes[i]['bytes'])
                 self.snapshot()
                 if any(s!='verified' for s in self.status.values()):
                     self.journal.event('run_incomplete',states=self.status); raise c.ContractError('resource closure incomplete; no handoff')

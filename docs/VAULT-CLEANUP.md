@@ -1,6 +1,6 @@
 # Vault: review, reclaim and restore
 
-The safe first operation is `index`, followed by `consolidate` for explicitly chosen data roots. Each run has a unique ID and `runs/<id>.jsonl`, with root path, relative path, device/inode, byte size, modification/change stamps, permissions, owner/group, link count, import result and exact SHA-256 when adopted. `status` is advisory and does not establish admission. A non-zero/incomplete run is never a cleanup authority. Every original remains untouched.
+For resources already on the data volume, the preferred first operation is `reference` (see [in-place resource references](INPLACE-REFERENCES.md)). Use `index` for general inventory and `consolidate` only for explicitly selected data requiring an independent local object. In-place references never authorize deletion. Each run has a unique ID and `runs/<id>.jsonl`, with root path, relative path, device/inode, byte size, modification/change stamps, permissions, owner/group, link count, import result and exact SHA-256 when adopted. `status` is advisory and does not establish admission. A non-zero/incomplete run is never a cleanup authority. Every original remains untouched.
 
 ## Guarded ordinary-data reclamation
 
