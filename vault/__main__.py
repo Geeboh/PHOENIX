@@ -135,13 +135,23 @@ def index(vault,roots,consolidate,floor,ceiling,include=(),verify_index=False,re
         run=uuid.uuid4().hex; journal=vault/'runs'/(run+'.jsonl'); fd=os.open(journal,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_CLOEXEC,0o600); c.fsync_dir(journal.parent)
         counts={}; total=0; durable_entries=0; copied=0; logical_duplicates=0; known_sizes={p.stat().st_size for p in (vault/'objects').iterdir() if c.SHA.fullmatch(p.name) and not p.is_symlink() and p.is_file()}; proof={}
         rootstats={str(r):{'device':r.stat().st_dev,'same_device_as_vault':r.stat().st_dev==vault.stat().st_dev,'entries':0,'regular_logical_bytes':0,'candidate_logical_bytes':0,'excluded_regular_logical_bytes':0,'unknown_logical_bytes':0,'skipped_directories':0,'new_bytes':0,'duplicate_logical_bytes':0} for r in roots}
-        free_start=shutil.disk_usage(vault).free; last_sync=time.monotonic(); last_status=0.0
+        free_start=shutil.disk_usage(vault).free; started=time.monotonic(); last_sync=started; last_status=0.0; last_terminal=None; active_root=None
         def progress_snapshot(active=None,force=False):
-            nonlocal last_status
+            nonlocal last_status,last_terminal
             now=time.monotonic()
             if not force and now-last_status<2: return
             last_status=now
-            payload={'run':run,'state':'running','entries':total,'durable_entries':durable_entries,'counts':counts,'new_bytes':copied,'roots':rootstats,'active_file':active,'heartbeat_ns':time.time_ns()}
+            elapsed=max(0.0,now-started)
+            rate=total/elapsed if elapsed else 0.0
+            payload={'run':run,'state':'running','entries':total,'durable_entries':durable_entries,'counts':counts,'new_bytes':copied,'roots':rootstats,'active_root':active_root,'active_file':active,'elapsed_seconds':round(elapsed,1),'entries_per_second':round(rate,1),'heartbeat_ns':time.time_ns()}
+            # stderr is for human progress; stdout stays one machine-readable terminal JSON.
+            # Report only measured work; never infer an ETA before a total is known.
+            if last_terminal is None or now-last_terminal>=5:
+                last_terminal=now
+                try:
+                    print(f"PHOENIX Vault [{run[:8]}] {total:,} entries ({durable_entries:,} durable) | {rate:,.1f} entries/s | {elapsed:.1f}s | root {active_root or 'starting'}",file=sys.stderr,flush=True)
+                except OSError:
+                    pass
             # Advisory status only. The durable append-only journal is acceptance evidence.
             tempfd,tmp=tempfile.mkstemp(prefix='.status-',dir=vault)
             try:
@@ -153,6 +163,7 @@ def index(vault,roots,consolidate,floor,ceiling,include=(),verify_index=False,re
         try:
             append(fd,{'event':'start','run':run,'roots':[str(r) for r in roots],'consolidate':consolidate,'verify_index':verify_index,'reference':reference,'root_identities':{str(r):refs.identity(r.stat()) for r in roots},'time_ns':time.time_ns()}); progress_snapshot(force=True)
             for root in roots:
+                active_root=str(root); progress_snapshot(force=True)
                 stats=rootstats[str(root)]
                 for path,kind in walk(root):
                     row={'event':'file','root':str(root),'relative':str(path.relative_to(root)),'classification':kind}
@@ -189,7 +200,7 @@ def index(vault,roots,consolidate,floor,ceiling,include=(),verify_index=False,re
                     if total-durable_entries>=128 or time.monotonic()-last_sync>=1:
                         os.fsync(fd); durable_entries=total; last_sync=time.monotonic(); progress_snapshot(force=True)
                     else: progress_snapshot()
-            summary={'event':'end','reference':reference,'run':run,'counts':counts,'entries':total,'durable_entries':total,'new_bytes':copied,'duplicate_logical_bytes':logical_duplicates,'roots':rootstats,'vault_free_start_bytes':free_start,'vault_free_end_bytes':shutil.disk_usage(vault).free,'state':'complete' if not counts.get('failed') else 'incomplete','size_note':'logical file sizes only; excluded directories not traversed; physical reclamation not inferred'}
+            elapsed=max(0.0,time.monotonic()-started); summary={'event':'end','reference':reference,'run':run,'elapsed_seconds':round(elapsed,1),'entries_per_second':round(total/elapsed,1) if elapsed else 0.0,'counts':counts,'entries':total,'durable_entries':total,'new_bytes':copied,'duplicate_logical_bytes':logical_duplicates,'roots':rootstats,'vault_free_start_bytes':free_start,'vault_free_end_bytes':shutil.disk_usage(vault).free,'state':'complete' if not counts.get('failed') else 'incomplete','size_note':'logical file sizes only; excluded directories not traversed; physical reclamation not inferred'}
             append(fd,summary); c.atomic_bytes(vault/'latest.json',c.canonical({**summary,'heartbeat_ns':time.time_ns()})); print(json.dumps(summary)); return summary
         except BaseException as exc:
             try: c.atomic_bytes(vault/'latest.json',c.canonical({'run':run,'state':'stopped','entries':total,'durable_entries':durable_entries,'counts':counts,'reason':str(exc)[:300],'heartbeat_ns':time.time_ns()}))

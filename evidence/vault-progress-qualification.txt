@@ -1,0 +1,10 @@
+PHOENIX Vault progress visibility increment
+Hosted Linux fixture qualification: 71/71 passing (one new telemetry regression).
+Architecture gate: 11 runtime files, 0 findings.
+Reproducible packages: two independent builds match.
+Existing reconstruction, TADA core, and four pinned boot comparison source files unchanged.
+No change to source files, prior journal acceptance, cleanup criteria, or filesystem barrier ordering.
+No host reclamation, ZFS or LAN qualification claimed.
+aafe44f2d2a1ca119f9c97f02a50dc7c5655788e43aedcd4ae4ecf8f2ec75a06 phoenix.pyz
+9d47fdc9d96d67d81626fc6ba8dd805ef4ea1f15287d920a3d69335985da5aac tada-core.pyz
+f2f2f286bbd9f6ee213ad8ee136d25819def8d92c52a769b15e307a99f882550 phoenix-vault.pyz

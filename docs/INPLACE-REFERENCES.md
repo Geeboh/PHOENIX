@@ -62,3 +62,16 @@ python3 scripts/boot_release_reclaim.py reclaim \
 ```
 
 Restore from the held counterpart through the approved full-metadata archive mechanism (e.g. root-managed rsync with archive, hardlinks, ACLs, xattrs and numeric ownership to a new disposable directory), and compare fingerprints before any authorized activation. No original source repo, container, current release selector, PostgreSQL data, cache or unrelated boot directory is modified by this workflow. Measure actual ZFS pool/dataset free space after each maintenance operation. Real boot reclamation, restoration, snapshot operation and host GitGuard checks remain operator-side qualification.
+
+
+## Monitoring large inventories
+
+The first scan can take time even in reference-only mode: each candidate still requires metadata discovery and durable journal registration. Watch the existing writer from a second terminal with:
+
+```sh
+watch -n 5 'python3 dist/phoenix-vault.pyz status --vault /approved/data/vault'
+```
+
+New runs print throttled measured entry counts, durable entries and average entry rate to stderr while preserving stdout as the final JSON report. A stationary heartbeat is a symptom to investigate, not proof of failure or permission to restart a writer. Never start a second scan merely to obtain a progress display. The status/terminal counters are advisory; the completed durable journal is authoritative. Do not claim a completion ETA without a known total.
+
+On a Proxmox host, a container-owned checkout may fail Git's dubious-ownership check. Do not add a host-wide safe.directory exception or change GitGuard/ownership. Use a host-root-owned independently verified copy of the required comparison code, e.g. a small staging directory in /run with each source file's digest pinned from the exact reviewed revision; Python isolated mode avoids importing from the container checkout. Keep the host report on the designated data dataset. There is no need to clone a large repo or run Git on the host against the container-owned checkout.

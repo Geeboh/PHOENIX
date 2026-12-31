@@ -24,6 +24,17 @@ class VaultTests(unittest.TestCase):
         return json.loads(result.stdout) if ok else result
     def reclaim(self,plan,ok=True,extra=()):
         return self.cmd('reclaim','--vault',self.vault,'--plan',plan['plan'],'--confirm-sha256',plan['confirm_sha256'],'--attest-inactive-data-only','--allow-same-device',*extra,ok=ok)
+    def test_reference_reports_progress_without_polluting_json(self):
+        result=self.cmd('reference','--vault',self.vault,'--root',self.retired,'--free-floor-bytes','0')
+        summary=json.loads(result.stdout)
+        self.assertIn('PHOENIX Vault [',result.stderr)
+        self.assertIn('entries/s',result.stderr)
+        self.assertEqual(summary['state'],'complete')
+        self.assertEqual(summary['new_bytes'],0)
+        self.assertGreaterEqual(summary['elapsed_seconds'],0)
+        status=json.loads(self.cmd('status','--vault',self.vault).stdout)['latest_index_run']
+        self.assertEqual(status['durable_entries'],summary['entries'])
+        self.assertIn('entries_per_second',status)
     def test_index_only_does_not_adopt_or_remove(self):
         state=self.scan('index'); self.assertEqual(state['state'],'complete'); self.assertEqual(list((self.vault/'objects').iterdir()),[]); self.assertTrue((self.retired/'a.tif').exists())
     def test_import_deduplicates_and_preserves_every_original(self):
