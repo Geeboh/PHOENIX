@@ -62,3 +62,7 @@ See [in-place references and offline boot release comparison](docs/INPLACE-REFER
 ## Isolated operator rehearsal and resource discovery
 
 See [local rehearsal and inventory matching](docs/LOCAL-REHEARSAL.md) for a one-command synthetic reconstruction/handoff exercise on an approved data volume and read-only discovery of known module pins in a completed Vault reference run. These do not deploy TADA or authorize production admission.
+
+## Owner-approved recovery programme
+
+PHOENIX is the official installation and recovery foundation, with TADA retaining independent admission and activation. See the [approved mandate](docs/RECOVERY-MANDATE.md) and [first executable increment](docs/PROGRAMME-INCREMENT-01.md) for bounded interchangeable Vault block adapters, event-driven recursive dependencies, progressive capacity reservation and the unified local installer/recovery prototype. These extend the existing v1/v2 paths without granting production admission or source-deletion authority.

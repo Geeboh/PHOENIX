@@ -276,6 +276,7 @@ def main(argv=None):
     for name in ('index','consolidate','reference'):
         a=sub.add_parser(name); a.add_argument('--vault',required=True,type=Path); a.add_argument('--root',required=True,type=Path,action='append'); a.add_argument('--free-floor-bytes',type=int,default=64<<30); a.add_argument('--max-store-bytes',type=int,default=1<<40); a.add_argument('--include-suffix',action='append',default=[])
         if name in ('index','reference'): a.add_argument('--verify',action='store_true',help='hash candidate sources without copying them; never grants cleanup authority')
+    a=sub.add_parser('encode-block'); a.add_argument('--vault',required=True,type=Path); a.add_argument('--source',required=True,type=Path); a.add_argument('--sha256',required=True); a.add_argument('--bytes',required=True,type=int); a.add_argument('--codec',choices=('raw','zlib'),required=True); a.add_argument('--free-floor-bytes',type=int,default=64<<30); a.add_argument('--max-store-bytes',type=int,required=True)
     a=sub.add_parser('repair-private-dir'); a.add_argument('--vault',required=True,type=Path)
     a=sub.add_parser('status'); a.add_argument('--vault',required=True,type=Path)
     a=sub.add_parser('plan-cleanup'); a.add_argument('--vault',required=True,type=Path); a.add_argument('--run',required=True); a.add_argument('--inactive-retired-root',required=True,type=Path); a.add_argument('--limit',type=int,default=1000)
@@ -285,6 +286,16 @@ def main(argv=None):
         else: a.add_argument('--target',required=True,type=Path)
     args=p.parse_args(argv)
     try:
+        if args.command=='encode-block':
+            from shared.representations import encode_block
+            vault=safe_path(args.vault); c.private_dir(vault)
+            with lease(vault):
+                directory=c.private_dir(vault/'representations',create=True); c.fsync_dir(vault)
+                # Count the whole Vault under the same writer lease, not just encodings.
+                total=used_bytes(vault); encoded=used_bytes(directory)
+                c.require(total<=args.max_store_bytes,'Vault already exceeds ceiling')
+                path=encode_block(safe_path(args.source),directory,args.sha256,args.bytes,args.codec,args.free_floor_bytes,args.max_store_bytes-total+encoded)
+            print(json.dumps({'representation':str(path),'logical_sha256':args.sha256,'source_retained':True})); return 0
         if args.command=='repair-private-dir':
             vault=safe_path(args.vault)
             with refs.directory(vault) as fd:

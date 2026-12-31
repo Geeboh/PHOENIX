@@ -2,10 +2,12 @@
 from __future__ import annotations
 import concurrent.futures as cf, contextlib, fcntl, hashlib, os, shutil, stat, tempfile, threading, time, uuid
 from pathlib import Path
+from collections import defaultdict, deque
 from urllib.parse import urlsplit
 from urllib.request import build_opener, HTTPRedirectHandler, ProxyHandler, Request
 from shared import contract as c
 from shared import references as refs
+from shared import representations as rep
 
 class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self,*args,**kwargs): raise c.ContractError('redirects denied')
@@ -49,10 +51,11 @@ class RunJournal:
 
 class Engine:
     def __init__(self,root,seed,plan_raw,plan_sig,release_pub,handoff_pub,signing_key,passphrase=None,
-                 workers=4,max_store_bytes=1<<40,free_floor_bytes=64<<30,approved_hosts=(),network_budget=0,vault=None,reference_run=None):
+                 workers=4,max_store_bytes=1<<40,free_floor_bytes=64<<30,approved_hosts=(),network_budget=0,vault=None,reference_run=None,encoded_seed=None,progressive=False):
         c.require(bool(vault)==bool(reference_run),'Vault and reference run must be supplied together')
         self.vault=Path(vault) if vault else None; self.reference_run=reference_run; self.references={}; self.checked_references=set()
         self.root=Path(root); self.seed=Path(seed) if seed else None
+        self.encoded_seed=Path(encoded_seed) if encoded_seed else None; self.progressive=progressive
         self.plan_raw=plan_raw; self.plan_sig=plan_sig; self.release_pub=Path(release_pub)
         self.handoff_pub=Path(handoff_pub); self.signing_key=Path(signing_key); self.passphrase=passphrase
         c.require(c.small(release_pub,65536)!=c.small(handoff_pub,65536),'release and recovery trust roles must use distinct configured public keys')
@@ -72,6 +75,7 @@ class Engine:
         self.guard=threading.Lock(); self.hash_locks={n['sha256']:threading.Lock() for n in self.nodes.values()}
         self.status={i:'queued' for i in self.nodes}; self.details={}; self.committed_bytes=0; self.new_bytes=0; self.run_state='running'; self.last_error=None
     def check_seed(self):
+        if self.encoded_seed is not None: c.private_dir(self.encoded_seed)
         if self.seed is not None:
             c.require(self.seed.is_dir() and not self.seed.is_symlink(),'seed must be a real directory')
     def capacity(self):
@@ -86,9 +90,10 @@ class Engine:
         missing=sum(size for sha,size in unique.items() if sha not in self.references and not (self.objects/sha).exists())
         # Reserve headroom for the bounded plan, handoff journal and telemetry. No implicit reclamation.
         reserve=2*c.MAX_JSON+2*c.MAX_PLAN+1024*1024
-        c.require(used+missing+reserve<=self.max_store,'store ceiling would be exceeded')
-        c.require(shutil.disk_usage(self.root).free>=self.floor+missing+reserve,'free-space floor would be crossed')
-        return {'used_logical_bytes':used,'missing_pinned_bytes':missing,'reserved_metadata_bytes':reserve,'ceiling_bytes':self.max_store,'free_floor_bytes':self.floor}
+        admission=0 if self.progressive else missing
+        c.require(used+admission+reserve<=self.max_store,'store ceiling would be exceeded')
+        c.require(shutil.disk_usage(self.root).free>=self.floor+admission+reserve,'free-space floor would be crossed')
+        return {'used_logical_bytes':used,'missing_pinned_bytes':missing,'preflight_required_bytes':admission,'reserved_metadata_bytes':reserve,'ceiling_bytes':self.max_store,'free_floor_bytes':self.floor}
     def snapshot(self):
         counts={key:sum(s==key for s in self.status.values()) for key in ('queued','active','verified','failed','blocked')}
         persist_status(self.root/'status.json',{'protocol':'phoenix.status/v1','plan_sha256':self.plan_id,'run_id':self.journal.id,'state':self.run_state,'last_error':self.last_error,'heartbeat_ns':time.time_ns(),'workers':self.workers,'counts':counts,'nodes':self.status,'details':self.details,'committed_new_bytes':self.new_bytes,'verified_logical_node_bytes':self.committed_bytes,'network_reserved_bytes':self.network_used})
@@ -116,7 +121,13 @@ class Engine:
     def _chunks(self,n):
         if n['kind']=='source':
             p=self.seed/n['sha256'] if self.seed else None
-            if p is not None and (p.exists() or p.is_symlink()):
+            if self.encoded_seed is not None and n['bytes']<=rep.MAX_BLOCK:
+                try: data=rep.read_block(n['sha256'],n['bytes'],raw=self.seed,encoded=self.encoded_seed)
+                except c.ContractError:
+                    if not n.get('urls'): raise
+                    yield from self._network(n)
+                else: yield data
+            elif p is not None and (p.exists() or p.is_symlink()):
                 with c.regular_open(p) as f: yield from iter(lambda:f.read(1024*1024),b'')
             else: yield from self._network(n)
         elif n['kind']=='canonical-json':
@@ -165,6 +176,7 @@ class Engine:
         destination=self.handoffs/self.plan_id
         if destination.exists() or destination.is_symlink():
             existing,_,nodes=c.validate_handoff(destination,self.objects,self.release_pub,self.handoff_pub)
+            c.require(existing['plan_sha256']==self.plan_id,'existing handoff differs from requested plan')
             c.require(refs.load_manifest(destination,existing,nodes)==self.references,'existing handoff has different reference policy; use an independent store')
             # Establish durability after an interrupted publication.
             for name in ('plan.json','plan.sig','journal.jsonl','handoff.json','handoff.sig')+(('references.json',) if self.references else ()):
@@ -201,31 +213,49 @@ class Engine:
                         source=Path(record['root']); store=self.root.resolve()
                         c.require(source!=store and source not in store.parents and store not in source.parents,'reference root overlaps reconstruction store')
                 cap=self.capacity(); self.journal.event('run_started',budget=cap,workers=self.workers); self.snapshot()
+                # Incremental adjacency graph: a completion unlocks only its direct dependants.
+                # Recursively composed, signed block nodes use the same path as ordinary resources.
+                children=defaultdict(list); remaining={i:len(n['deps']) for i,n in self.nodes.items()}
+                for i,n in self.nodes.items():
+                    for dep in n['deps']: children[dep].append(i)
+                ready=deque(i for i,n in self.nodes.items() if not remaining[i])
+                def completed(i):
+                    for child in children[i]:
+                        remaining[child]-=1
+                        if not remaining[child]: ready.append(child)
+                reserved=0; used=cap['used_logical_bytes']; metadata=cap['reserved_metadata_bytes']
                 with cf.ThreadPoolExecutor(max_workers=self.workers,thread_name_prefix='phoenix-resource') as pool:
-                    active={}
-                    while True:
-                        progressed=False
-                        for i,n in self.nodes.items():
-                            if self.status[i]!='queued': continue
-                            deps=[self.status[d] for d in n['deps']]
-                            if any(s in ('failed','blocked') for s in deps):
-                                self.status[i]='blocked'; self.details[i]='dependency unavailable'; self.journal.event('node_blocked',node=i); progressed=True
-                            elif all(s=='verified' for s in deps) and len(active)<self.workers:
-                                self.status[i]='active'; self.journal.event('node_started',node=i); active[pool.submit(self._recover,n)]=i; progressed=True
+                    active={}; active_hashes=set()
+                    while ready or active:
+                        # One pass over ready tasks; skip temporarily inadmissible work without
+                        # taking a worker slot or blocking smaller independent tasks.
+                        for _ in range(len(ready)):
+                            if len(active)>=self.workers: break
+                            i=ready.popleft(); n=self.nodes[i]; sha=n['sha256']
+                            if any(self.status[d]!='verified' for d in n['deps']):
+                                self.status[i]='blocked'; self.details[i]='dependency unavailable'; self.journal.event('node_blocked',node=i); completed(i); continue
+                            if sha in active_hashes: ready.append(i); continue
+                            demand=0 if sha in self.references or (self.objects/sha).exists() else n['bytes']
+                            if self.progressive and (used+reserved+demand+metadata>self.max_store or shutil.disk_usage(self.root).free<self.floor+reserved+demand+metadata):
+                                if active: ready.append(i); continue
+                                self.status[i]='blocked'; self.details[i]='capacity unavailable'; self.journal.event('node_blocked',node=i,reason='capacity unavailable'); completed(i); continue
+                            self.status[i]='active'; self.journal.event('node_started',node=i)
+                            active[pool.submit(self._recover,n)]=(i,demand); active_hashes.add(sha); reserved+=demand
                         self.snapshot()
-                        if not active:
-                            if all(s!='queued' for s in self.status.values()): break
-                            c.require(progressed,'scheduler stalled')
-                            continue
+                        if not active: continue
                         done,_=cf.wait(active,timeout=1,return_when=cf.FIRST_COMPLETED)
                         for future in done:
-                            i=active.pop(future)
+                            i,demand=active.pop(future); reserved-=demand; active_hashes.remove(self.nodes[i]['sha256'])
                             try: action,new=future.result()
                             except Exception as exc:
+                                # A failed barrier may leave published bytes; charge conservatively.
+                                if demand and (self.objects/self.nodes[i]['sha256']).exists(): used+=demand
                                 self.status[i]='failed'; self.details[i]=type(exc).__name__+': '+str(exc)[:300]; self.journal.event('node_failed',node=i,reason=self.details[i])
                             else:
+                                used+=new
                                 self.status[i]='verified'; self.details[i]=action; self.committed_bytes+=self.nodes[i]['bytes']; self.new_bytes+=new
                                 self.journal.event('node_reference_verified' if action=='referenced' else 'node_durable',node=i,action=action,sha256=self.nodes[i]['sha256'],bytes=self.nodes[i]['bytes'])
+                            completed(i)
                 self.snapshot()
                 if any(s!='verified' for s in self.status.values()):
                     self.journal.event('run_incomplete',states=self.status); raise c.ContractError('resource closure incomplete; no handoff')

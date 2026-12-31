@@ -12,3 +12,5 @@ This is a new isolated baseline in the wider TADA project. The existing canonica
 - New functional TADA modules are prohibited until the clean reconstruction/handoff and target qualification gate passes. A failed gate blocks the dependent scope, not unrelated evidence preservation. Fix the underlying fault, and retain regression evidence.
 
 Use `scripts/architecture_gate.py` and the full fixture suite as CI gates. Verify the actual GitHub check run before any merge; absence is not success. Do not publish generated builds, private host inventories, `.dev`, `.runtime`, test keys, acquired resources or credentials.
+
+Programme authority: issue #2 and `docs/RECOVERY-MANDATE.md`. PHOENIX is the official unified installation/recovery path; TADA still independently owns admission and activation. Evaluate dependencies continuously down to independently verifiable blocks wherever the format permits. Logical identities are independent of physical Vault representations. Do not force a format migration, duplicate existing data without need, or relax verification. Keep each increment runnable and reversible; independently qualify the exact candidate before merge.

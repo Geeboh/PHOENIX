@@ -73,13 +73,14 @@ def read_token(root):
     token=c.small(p,256).decode('ascii').strip(); c.require(len(token)==43 and all(x in 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-' for x in token),'invalid admin token')
     return token
 
-def install(root,store,handoff,release_pub,handoff_pub,free_floor,reference_resources=False):
+def install(root,store,handoff,release_pub,handoff_pub,free_floor,reference_resources=False,expected_plan_sha256=None):
     # Trust is supplied externally. Never execute a program found in an unverified handoff.
     c.require(type(free_floor) is int and free_floor>=0,'invalid free floor')
     store=Path(store); handoff=Path(handoff); root=Path(root)
     c.require(root.resolve()!=store.resolve() and store.resolve() not in root.resolve().parents and root.resolve() not in store.resolve().parents,'target and resource store must be independent siblings')
     # Verify plan, signatures, journal and every object before any target write.
     receipt,plan,nodes=c.validate_handoff(handoff,store/'objects',release_pub,handoff_pub)
+    c.require(expected_plan_sha256 is None or receipt['plan_sha256']==expected_plan_sha256,'handoff differs from requested plan')
     references=refs.load_manifest(handoff,receipt,nodes)
     c.require(not references or reference_resources,'external resource handoff requires explicit --reference-resources')
     if references:
@@ -209,11 +210,12 @@ def serve(root,port,ready_file,selector='active.json'):
 def main(argv=None):
     p=argparse.ArgumentParser(prog='tada-core',description='Independent minimal TADA handoff receiver')
     sub=p.add_subparsers(dest='command',required=True); i=sub.add_parser('install'); i.add_argument('--target',required=True,type=Path); i.add_argument('--store',required=True,type=Path); i.add_argument('--handoff',required=True,type=Path); i.add_argument('--release-pub',required=True,type=Path); i.add_argument('--handoff-pub',required=True,type=Path); i.add_argument('--reference-resources',action='store_true',help='retain external pinned references; not an independent copy'); i.add_argument('--free-floor-bytes',type=int,default=64<<30)
+    i.add_argument('--expected-plan-sha256')
     s=sub.add_parser('serve'); s.add_argument('--target',required=True,type=Path); s.add_argument('--port',type=int,default=8080); s.add_argument('--ready-file',type=Path); s.add_argument('--candidate',action='store_true',help=argparse.SUPPRESS)
     v=sub.add_parser('verify'); v.add_argument('--target',required=True,type=Path)
     a=p.parse_args(argv)
     try:
-        if a.command=='install': result=install(a.target,a.store,a.handoff,a.release_pub,a.handoff_pub,a.free_floor_bytes,a.reference_resources); print(json.dumps({'state':'bootstrap-closure-installed','instance_id':result['instance_id'],'plan_sha256':result['plan_sha256'],'uat_ready':False}))
+        if a.command=='install': result=install(a.target,a.store,a.handoff,a.release_pub,a.handoff_pub,a.free_floor_bytes,a.reference_resources,a.expected_plan_sha256); print(json.dumps({'state':'bootstrap-closure-installed','instance_id':result['instance_id'],'plan_sha256':result['plan_sha256'],'uat_ready':False}))
         elif a.command=='verify': result,_=verify_installed(a.target); print(json.dumps({'state':'bootstrap-closure-verified','instance_id':result['instance_id'],'plan_sha256':result['plan_sha256']}))
         else: serve(a.target,a.port,a.ready_file,'candidate.json' if a.candidate else 'active.json')
         return 0
